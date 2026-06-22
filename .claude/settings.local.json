@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo check *)",
+      "Bash(cargo build *)",
+      "Bash(curl -s -w '\\\\n%{http_code}' -X POST https://overpass-api.de/api/interpreter -H 'Accept: application/json' -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode 'data=[out:json];node[\"amenity\"=\"fuel\"][name=\"Milano\"];')",
+      "Bash(curl -s -w \"\\\\n%{http_code}\" --data 'node[\"amenity\"=\"fuel\"][name=\"Milano\"];' https://overpass-api.de/api/interpreter)",
+      "Bash(cargo run *)"
+    ]
+  }
+}

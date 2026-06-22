@@ -1,0 +1,30 @@
+[out:json][timeout:600];
+
+//(
+//  area["ISO3166-1"="{{country}}"][admin_level=2];
+//)->.searchArea;
+
+area["name"="Baden-Württemberg"]["admin_level"="4"]->.searchArea;
+
+// Airports / aerodromes
+(
+  node(area.searchArea)["aeroway"~"aerodrome|airstrip"];
+  way(area.searchArea)["aeroway"~"aerodrome|airstrip"];
+  relation(area.searchArea)["aeroway"~"aerodrome|airstrip"];
+)->.airports;
+
+// Fuel stations WITHOUT AVGAS 100LL
+(
+  node(area.searchArea)["amenity"="fuel"]["fuel:AVGAS_100LL"!="yes"]["fuel:91UL"!="yes"]["fuel:JetA1"!="yes"];
+  way(area.searchArea)["amenity"="fuel"]["fuel:AVGAS_100LL"!="yes"]["fuel:91UL"!="yes"]["fuel:JetA1"!="yes"];
+  relation(area.searchArea)["amenity"="fuel"]["fuel:AVGAS_100LL"!="yes"]["fuel:91UL"!="yes"]["fuel:JetA1"!="yes"];
+)->.fuel;
+
+// Airports within 500 m of those fuel stations
+(
+  node.airports(around.fuel:{{radius}});
+  way.airports(around.fuel:{{radius}});
+  relation.airports(around.fuel:{{radius}});
+);
+
+out center body;

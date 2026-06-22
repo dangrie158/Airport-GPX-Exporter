@@ -1,0 +1,19 @@
+name: Build Windows Binary
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airport-gpx-exporter.exe
+          path: target/release/airport-gpx-exporter.exe
