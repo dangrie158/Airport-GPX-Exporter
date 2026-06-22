@@ -1,4 +1,5 @@
 use clap::Parser;
+use console::style;
 use dialoguer::{FuzzySelect, Input};
 use indicatif::{ProgressBar, ProgressStyle};
 use reqwest::blocking::Client;
@@ -10,21 +11,6 @@ mod data {
 
 mod markers {
     include!("../src/markers.rs");
-}
-
-// -------- COLOR CONSTANTS --------------------------------------------------
-
-const RESET: &str = "\x1b[0m";
-const BOLD: &str = "\x1b[1m";
-const DIM: &str = "\x1b[2m";
-const CYAN: &str = "\x1b[36m";
-const GREEN: &str = "\x1b[32m";
-const YELLOW: &str = "\x1b[33m";
-const MAGENTA: &str = "\x1b[35m";
-
-/// Wrap `text` in ANSI color codes.
-fn c(color: &str, text: &str) -> String {
-    format!("{color}{text}{RESET}")
 }
 
 // -------- CLI ARGS -------------------------------------------------------
@@ -60,15 +46,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Banner ---------------------------------------------------------------
     println!();
-    let w = 40;
-    println!("{MAGENTA}╭{}─╮{RESET}", "─".repeat(w));
+    let top_line = format!("╭{:─^40}╮", "");
+    let bot_line = format!("╰{:─^40}╯", "");
 
-    // Bars as single visible-char string literals — no ANSI codes → format! padding is accurate
-    let b = "❘";
-    println!("{MAGENTA}{b}{RESET}           {BOLD}Airport GPX Exporter{RESET}          {MAGENTA}{b}{RESET}");
-    println!("{MAGENTA}{b}{RESET}                   {GREEN}◉◉◉{RESET}                   {MAGENTA}{b}{RESET}");
-
-    println!("{MAGENTA}╰{}─╯{RESET}", "─".repeat(w));
+    println!("{}", style(&top_line).magenta().to_string());
+    println!("│{:^40}│", "Airport GPX Exporter");
+    println!("│{:^40}│", "◉◉◉");
+    println!("{}", style(&bot_line).magenta().to_string());
 
     // Step 1 — country (fuzzy-select, max 5 visible rows) -----------------
     let countries = &data::COUNTRIES;
@@ -93,6 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .default(500)
         .interact_text()?;
 
+    // Clamp to sensible range
+    let max_dist = max_dist.clamp(50, 50_000);
+
     // Compute default output filename from country and distance -----------
     let default_name = format!("airports_{}_{max_dist}m.gpx", selected.iso);
     let output_path = cli.output.unwrap_or(default_name);
@@ -114,13 +101,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Summary card ----------------------------------------------------------
     if verbosity >= 1 {
         println!();
-        println!("{DIM}╭─ Configuration ──────────────────────────────────────────────{RESET}");
+        let top_cfg = "╭──────────────────────────────────────────────────╮";
+        let bot_cfg = "╰───────────────────────────────────────────────────╯";
+        println!("{}", style(&top_cfg).dim());
         println!(
-            "{}   {BOLD}{}{RESET}  {DIM}radius: {} m              {RESET}",
-            selected.flag, selected.iso, max_dist
+            "   {}  radius: {} m              ",
+            style(&selected.iso).bold().to_string(),
+            max_dist
         );
-        println!("{}   {}  {:<37}{RESET}", sel.icon, BOLD, sel.label);
-        println!("{DIM}╰───────────────────────────────────────────────────────{RESET}");
+        println!("   {}  {:<35}", style(&sel.label).bold().to_string(), "");
+        println!("{}", style(&bot_cfg).dim());
     }
 
     // Build query --------------------------------------------------------
@@ -129,39 +119,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .replace("{{radius}}", &max_dist.to_string());
 
     if verbosity >= 2 {
-        eprintln!(
+        println!(
             "\n{}",
-            c(YELLOW, "╭─ Query ──────────────────────────────────────╮")
+            style("╭─ Query ──────────────────────────────────────╮")
+                .yellow()
+                .to_string()
         );
-        eprintln!("{}", c(DIM, &query));
-        eprintln!(
-            "{}\n",
-            c(YELLOW, "╰──────────────────────────────────────────────╯")
+        println!("{}", style(&query).dim().to_string());
+        println!(
+            "{}",
+            style("╰──────────────────────────────────────────────╯")
+                .yellow()
+                .to_string()
         );
     }
 
     // Send request with spinner ------------------------------------------
+    let timeout_secs: u64 = 10 * 60; // 10 minutes
+
     let pb = ProgressBar::new_spinner();
     pb.set_style(
-        ProgressStyle::default_spinner()
-            .template("{spinner:.yellow} {msg}")?
-            .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]),
+        ProgressStyle::default_spinner().template("{spinner:.yellow} {msg}: {elapsed_precise}")?,
     );
+
+    // Hidden bar — {eta} automatically counts down from this length ----------
+    pb.set_length(timeout_secs);
+
+    // Label shown alongside the countdown -----------------------------------
     pb.set_message(format!(
-        "{} searching airports around fuel stations …",
-        c(YELLOW, "✈"),
+        "{} querying Overpass API …",
+        style("✈").yellow().to_string()
     ));
-    pb.enable_steady_tick(std::time::Duration::from_millis(80));
+
+    // Ticker advances the progress bar so {eta} ticks during blocking send ----
+    pb.enable_steady_tick(std::time::Duration::from_millis(50));
 
     let http_resp = Client::builder()
         .build()?
         .post("https://overpass-api.de/api/interpreter")
         .header("User-Agent", "airport-gpx-exporter/0.1")
         .body(query.clone())
-        .timeout(std::time::Duration::from_secs(600))
-        .send()
-        .map_err(|e| c(DIM, &format!("❌ Network error: {e}")));
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .send();
 
+    let elapsed = pb.elapsed();
     pb.finish_and_clear();
 
     let http_resp = match http_resp {
@@ -173,28 +174,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let body = http_resp.text()?;
 
     if !status.is_success() {
-        eprintln!("\n{} Overpass API error: {}", c(DIM, "❌"), status);
+        eprintln!(
+            "\n{} Overpass API error: {}",
+            style("❌").dim().to_string(),
+            status
+        );
         if verbosity >= 2 {
-            eprintln!("Query sent:\n{}", c(DIM, &query));
-            eprintln!("Response:\n{}", c(DIM, &body));
+            eprintln!("Query sent:\n{}", style(&query).dim().to_string());
+            eprintln!("Response:\n{}", style(&body).dim().to_string());
         }
         return Err("Aborted".into());
     }
 
-    let resp: Value = serde_json::from_str(&body).map_err(|e| {
-        c(
-            DIM,
-            &format!("❌ JSON parse error: {e}\nResponse body:\n{body}"),
-        )
-    })?;
+    let resp: Value = serde_json::from_str(&body)
+        .map_err(|e| format!("{} JSON parse error: {}\nResponse body:\n{}", "❌", e, body))?;
 
     if verbosity >= 1 {
         let bytes = format!("{} bytes", body.len());
         println!(
             "\n  {} Received {} ◀ {}",
-            c(GREEN, "✔"),
-            c(CYAN, &bytes),
-            c(YELLOW, "\x1b[1mcounting\x1b[0m"),
+            style("✔").green().to_string(),
+            style(&bytes).cyan().to_string(),
+            style("counting").bold().to_string()
         );
     }
 
@@ -228,19 +229,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if points.len() == 1 { "" } else { "s" },
     );
     // Final result — rainbow celebration box --------------------------------
-    let d = c(DIM, "─");
-    let box_w = count_str.chars().count() + 8;
     println!();
+    let elapsed_str = indicatif::HumanDuration(elapsed).to_string();
+    let extra = if points.len() > 0 {
+        format!(" ({elapsed_str})")
+    } else {
+        String::new()
+    };
     println!(
-        "{GREEN}✔{RESET} {BOLD}{}{RESET} {}",
-        c(YELLOW, &count_str),
+        "{} {}{} {}",
+        style("✔").green().to_string(),
+        style(&count_str).bold().yellow().to_string(),
+        extra,
         selected.flag
     );
-    println!(
-        "{MAGENTA}╭{}{YELLOW} → {}{RESET}",
-        d.repeat(box_w),
-        output_path,
-    );
+    let dashes = style("─".repeat(count_str.chars().count() + 8))
+        .magenta()
+        .to_string();
+    println!("{} → {}", dashes, style(&output_path).cyan().to_string());
 
     Ok(())
 }
@@ -257,10 +263,17 @@ fn gpreamble(max_dist: u32) -> String {
     )
 }
 
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn gpx_waypoint(name: &str, _id: i64, lat: f64, lon: f64, sym: &str) -> String {
+    let safe = escape_xml(name);
     format!(
         "<wpt lat=\"{lat:.8}\" lon=\"{lon:.8}\">\n    \
-             <name>{name}</name>\n    \
+             <name>{safe}</name>\n    \
              <sym>{sym}</sym>\n  \
              </wpt>",
     )
@@ -273,11 +286,11 @@ fn gpreamble_tail() -> &'static str {
 /// Extract (name, id, lat, lon) from an Overpass JSON element.
 /// Returns `None` if the element has no valid coordinates.
 fn extract_coords(el: &Value) -> Option<(String, i64, f64, f64)> {
-    let name = match el.get("tags")?.get("name") {
-        Some(v) if v.is_string() => v.as_str().unwrap_or("<Unknown>").to_string(),
-        _ => "<Unknown>".to_string(),
+    let (name, id) = match (el.get("tags")?.get("name"), el["id"].as_i64()) {
+        (Some(v), Some(id)) if v.is_string() => (v.as_str().unwrap_or("<Unknown>").to_string(), id),
+        (_, Some(id)) => (format!("Aerodrome {}", id), id),
+        _ => return None,
     };
-    let id = el["id"].as_i64()?;
     // Nodes have id/lat/lon directly at the top level.
     if let (Some(lat), Some(lon)) = (el["lat"].as_f64(), el["lon"].as_f64()) {
         return Some((name, id, lat, lon));
