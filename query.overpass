@@ -1,10 +1,8 @@
 [out:json][timeout:600];
 
-//(
-//  area["ISO3166-1"="{{country}}"][admin_level=2];
-//)->.searchArea;
-
-area["name"="Baden-Württemberg"]["admin_level"="4"]->.searchArea;
+(
+  area["ISO3166-1"="{{country}}"][admin_level=2];
+)->.searchArea;
 
 // Airports / aerodromes
 (
