@@ -84,7 +84,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let default_name = format!("airports_{}_{max_dist}m.gpx", selected.iso);
     let output_path = cli.output.unwrap_or(default_name);
 
-    // Step 3 — marker type (fuzzy-select, emoji-driven) -------------------
+    // Step 3 — label template -------------------------------------------------
+    let label_tpl = Input::new()
+        .with_prompt("Label template ({{name}}, {{metres}})")
+        .default(format!("Fuel within {{metres}} m"))
+        .interact_text()?;
+
+    // Step 4 — marker type (fuzzy-select, emoji-driven) -------------------
     let picker_markers: Vec<String> = markers::MARKERS
         .iter()
         .map(|m| format!("{} {}", m.icon, m.label))
@@ -217,7 +223,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Emit GPX (always written regardless of verbosity) ------------------
     let mut gpx = gpreamble(max_dist);
     for p in &points {
-        gpx.push_str(&gpx_waypoint(&p.name, p.id, p.lat, p.lon, sym));
+        let wpt_name = label_tpl
+            .replace("{{name}}", &p.name)
+            .replace("{{metres}}", &max_dist.to_string());
+        gpx.push_str(&gpx_waypoint(&wpt_name, p.id, p.lat, p.lon, sym));
     }
     gpx.push_str(gpreamble_tail());
 
