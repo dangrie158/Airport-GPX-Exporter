@@ -211,7 +211,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut points: Vec<Point> = Vec::with_capacity(elements.len());
     for el in &elements {
         if let Some((name, id, lat, lon, opening_hours)) = extract_coords(el) {
-            points.push(Point { name, id, lat, lon, opening_hours });
+            points.push(Point {
+                name,
+                id,
+                lat,
+                lon,
+                opening_hours,
+            });
         }
     }
 
@@ -277,7 +283,14 @@ fn escape_xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn gpx_waypoint(name: &str, _id: i64, lat: f64, lon: f64, sym: &str, opening_hours: &str) -> String {
+fn gpx_waypoint(
+    name: &str,
+    _id: i64,
+    lat: f64,
+    lon: f64,
+    sym: &str,
+    opening_hours: &str,
+) -> String {
     let safe = escape_xml(name);
     if opening_hours.is_empty() {
         format!(
@@ -306,11 +319,16 @@ fn gpreamble_tail() -> &'static str {
 /// Returns `None` if the element has no valid coordinates.
 fn extract_coords(el: &Value) -> Option<(String, i64, f64, f64, String)> {
     let (name, id) = match (el.get("tags")?.get("name"), el["id"].as_i64()) {
-        (Some(v), Some(id)) if v.is_string() => (v.as_str().unwrap_or("<Unknown>").to_string(), id),
-        (_, Some(id)) => (format!("Aerodrome {}", id), id),
+        (Some(v), Some(id)) if v.is_string() => (v.as_str().unwrap_or("n/a").to_string(), id),
+        (_, Some(id)) => (format!("Fuel Station {}", id), id),
         _ => return None,
     };
-    let opening_hours = el.get("tags")?.get("opening_hours").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let opening_hours = el
+        .get("tags")?
+        .get("opening_hours")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     // Nodes have id/lat/lon directly at the top level.
     if let (Some(lat), Some(lon)) = (el["lat"].as_f64(), el["lon"].as_f64()) {
         return Some((name, id, lat, lon, opening_hours));
