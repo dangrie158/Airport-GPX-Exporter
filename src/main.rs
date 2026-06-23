@@ -18,7 +18,7 @@ mod markers {
 #[derive(Parser)]
 #[command(about = "Export airport GPX waypoints from the Overpass API")]
 struct Cli {
-    /// Output file path (default: airports_{{COUNTRY}}_{{METERS}}m.gpx)
+    /// Output file path (default: fuel_stations_{{COUNTRY}}_{{METERS}}m.gpx)
     output: Option<String>,
 
     /// Verbosity (0 = quiet, 1 = status, 2 = debug)
@@ -36,6 +36,7 @@ struct Point {
     id: i64,
     lat: f64,
     lon: f64,
+    opening_hours: String,
 }
 
 // -------- MAIN -----------------------------------------------------------
@@ -81,16 +82,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let max_dist = max_dist.clamp(50, 50_000);
 
     // Compute default output filename from country and distance -----------
-    let default_name = format!("airports_{}_{max_dist}m.gpx", selected.iso);
+    let default_name = format!("fuel_stations_{}_{max_dist}m.gpx", selected.iso);
     let output_path = cli.output.unwrap_or(default_name);
 
-    // Step 3 — label template -------------------------------------------------
-    let label_tpl = Input::new()
-        .with_prompt("Label template ({{name}}, {{metres}})")
-        .default(format!("Fuel within {{metres}} m"))
-        .interact_text()?;
-
-    // Step 4 — marker type (fuzzy-select, emoji-driven) -------------------
+    // Step 3 — marker type (fuzzy-select, emoji-driven) -------------------
     let picker_markers: Vec<String> = markers::MARKERS
         .iter()
         .map(|m| format!("{} {}", m.icon, m.label))
@@ -107,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Summary card ----------------------------------------------------------
     if verbosity >= 1 {
         println!();
-        let top_cfg = "╭──────────────────────────────────────────────────╮";
+        let top_cfg = "╭───────────────────────────────────────────────────╮";
         let bot_cfg = "╰───────────────────────────────────────────────────╯";
         println!("{}", style(&top_cfg).dim());
         println!(
@@ -215,25 +210,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Collect coordinates from the response -------------------------------
     let mut points: Vec<Point> = Vec::with_capacity(elements.len());
     for el in &elements {
-        if let Some((name, id, lat, lon)) = extract_coords(el) {
-            points.push(Point { name, id, lat, lon });
+        if let Some((name, id, lat, lon, opening_hours)) = extract_coords(el) {
+            points.push(Point { name, id, lat, lon, opening_hours });
         }
     }
 
     // Emit GPX (always written regardless of verbosity) ------------------
     let mut gpx = gpreamble(max_dist);
     for p in &points {
-        let wpt_name = label_tpl
-            .replace("{{name}}", &p.name)
-            .replace("{{metres}}", &max_dist.to_string());
-        gpx.push_str(&gpx_waypoint(&wpt_name, p.id, p.lat, p.lon, sym));
+        gpx.push_str(&gpx_waypoint(
+            &p.name,
+            p.id,
+            p.lat,
+            p.lon,
+            sym,
+            &p.opening_hours,
+        ));
     }
     gpx.push_str(gpreamble_tail());
 
     std::fs::write(&output_path, &gpx)?;
 
     let count_str = format!(
-        "{} airport{} found",
+        "{} fuel station{} found",
         points.len(),
         if points.len() == 1 { "" } else { "s" },
     );
@@ -267,7 +266,7 @@ fn gpreamble(max_dist: u32) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <gpx xmlns=\"http://www.topografix.com/GPX/1/1\" version=\"1.1\">\n  \
          <metadata>\n    \
-         <desc>Aerodromes within {max_dist} m of fuel stations (Overpass API)</desc>\n  \
+         <desc>Fuel stations within {max_dist} m of Aerodromes</desc>\n  \
          </metadata>",
     )
 }
@@ -278,31 +277,43 @@ fn escape_xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn gpx_waypoint(name: &str, _id: i64, lat: f64, lon: f64, sym: &str) -> String {
+fn gpx_waypoint(name: &str, _id: i64, lat: f64, lon: f64, sym: &str, opening_hours: &str) -> String {
     let safe = escape_xml(name);
-    format!(
-        "<wpt lat=\"{lat:.8}\" lon=\"{lon:.8}\">\n    \
-             <name>{safe}</name>\n    \
-             <sym>{sym}</sym>\n  \
-             </wpt>",
-    )
+    if opening_hours.is_empty() {
+        format!(
+            "<wpt lat=\"{lat:.8}\" lon=\"{lon:.8}\">\n    \
+                 <name>{safe}</name>\n    \
+                 <sym>{sym}</sym>\n  \
+                 </wpt>",
+        )
+    } else {
+        let desc = escape_xml(opening_hours);
+        format!(
+            "<wpt lat=\"{lat:.8}\" lon=\"{lon:.8}\">\n    \
+                 <name>{safe}</name>\n    \
+                 <sym>{sym}</sym>\n    \
+                 <desc>Opening hours: {desc}</desc>\n  \
+                 </wpt>",
+        )
+    }
 }
 
 fn gpreamble_tail() -> &'static str {
     "</gpx>\n"
 }
 
-/// Extract (name, id, lat, lon) from an Overpass JSON element.
+/// Extract (name, id, lat, lon, opening_hours) from an Overpass JSON element.
 /// Returns `None` if the element has no valid coordinates.
-fn extract_coords(el: &Value) -> Option<(String, i64, f64, f64)> {
+fn extract_coords(el: &Value) -> Option<(String, i64, f64, f64, String)> {
     let (name, id) = match (el.get("tags")?.get("name"), el["id"].as_i64()) {
         (Some(v), Some(id)) if v.is_string() => (v.as_str().unwrap_or("<Unknown>").to_string(), id),
         (_, Some(id)) => (format!("Aerodrome {}", id), id),
         _ => return None,
     };
+    let opening_hours = el.get("tags")?.get("opening_hours").and_then(|v| v.as_str()).unwrap_or("").to_string();
     // Nodes have id/lat/lon directly at the top level.
     if let (Some(lat), Some(lon)) = (el["lat"].as_f64(), el["lon"].as_f64()) {
-        return Some((name, id, lat, lon));
+        return Some((name, id, lat, lon, opening_hours));
     }
 
     // Ways and relations store the first valid center point.
@@ -310,7 +321,7 @@ fn extract_coords(el: &Value) -> Option<(String, i64, f64, f64)> {
         if el.get("type") == Some(&Value::String(key.to_string())) {
             if let Some(center) = el.get("center") {
                 if let (Some(lat), Some(lon)) = (center["lat"].as_f64(), center["lon"].as_f64()) {
-                    return Some((name, id, lat, lon));
+                    return Some((name, id, lat, lon, opening_hours));
                 }
             }
         }

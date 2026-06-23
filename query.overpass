@@ -11,18 +11,18 @@
   relation(area.searchArea)["aeroway"~"aerodrome|airstrip"];
 )->.airports;
 
-// Fuel stations WITHOUT AVGAS 100LL
+// Fuel stations WITHOUT any of the following fuel types: AVGAS_100LL, 91UL, JetA1
 (
   node(area.searchArea)["amenity"="fuel"]["fuel:AVGAS_100LL"!="yes"]["fuel:91UL"!="yes"]["fuel:JetA1"!="yes"];
   way(area.searchArea)["amenity"="fuel"]["fuel:AVGAS_100LL"!="yes"]["fuel:91UL"!="yes"]["fuel:JetA1"!="yes"];
   relation(area.searchArea)["amenity"="fuel"]["fuel:AVGAS_100LL"!="yes"]["fuel:91UL"!="yes"]["fuel:JetA1"!="yes"];
 )->.fuel;
 
-// Airports within 500 m of those fuel stations
+// Fuel stations within 500 m of those airports
 (
-  node.airports(around.fuel:{{radius}});
-  way.airports(around.fuel:{{radius}});
-  relation.airports(around.fuel:{{radius}});
+  node.fuel(around.airports:{{radius}});
+  way.fuel(around.airports:{{radius}});
+  relation.fuel(around.airports:{{radius}});
 );
 
 out center body;
